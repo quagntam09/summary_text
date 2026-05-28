@@ -1,0 +1,57 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Python virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Python cache/build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Local tooling/session metadata
+.agents/
+.codex/
+
+# Temporary outputs
+tmp-check/
+tmp/
+temp/
+logs/
+runs/
+
+# Dataset/cache artifacts
+processed_cache/
+cache/
+.cache/
+
+# Model/checkpoint artifacts
+vit5-vietnews-summary/
+checkpoints/
+outputs/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.bin
+
+# Large tokenizer/model files generated with artifacts
+spiece.model
+tokenizer.json

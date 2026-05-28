@@ -1,0 +1,15 @@
+# Core training stack
+# Keep transformers <5 for compatibility with optimum-onnx export.
+transformers>=4.46.0,<5.0.0
+datasets>=4.8.5
+evaluate>=0.4.6
+rouge_score>=0.1.2
+sentencepiece>=0.2.1
+accelerate>=1.1.0
+torch>=2.0.0
+huggingface_hub>=0.24.0
+
+# ONNX export/inference
+optimum-onnx[onnxruntime]
+onnx>=1.16.0
+onnxruntime>=1.18.0
