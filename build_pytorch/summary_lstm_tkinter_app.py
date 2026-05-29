@@ -13,9 +13,11 @@ import json
 import random
 import re
 import threading
+import time
 import tkinter as tk
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -457,6 +459,8 @@ class LSTMSummarizerEngine:
         self.vocab: VietnameseVocab | None = None
         self.model: Seq2Seq | None = None
         self.comma_idx: int | None = None
+        self.model_info: dict[str, object] = {}
+        self.last_summary_stats: dict[str, object] = {}
 
     def _status(self, msg: str) -> None:
         self.status_cb(msg)
@@ -465,6 +469,7 @@ class LSTMSummarizerEngine:
         if not checkpoint_path.exists():
             raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
 
+        load_start = time.perf_counter()
         self._status("Loading checkpoint...")
         state_dict = torch.load(checkpoint_path, map_location="cpu")
         if not isinstance(state_dict, dict):
@@ -596,15 +601,43 @@ class LSTMSummarizerEngine:
         model.load_state_dict(state_dict)
         model.eval()
         self.model = model
+        param_count = int(sum(p.numel() for p in model.parameters()))
+        load_seconds = float(time.perf_counter() - load_start)
+        self.model_info = {
+            "loaded_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "checkpoint_path": str(checkpoint_path.resolve()),
+            "device": self.device.type.upper(),
+            "vocab_size": len(vocab),
+            "model_params": param_count,
+            "emb_dim": emb_dim,
+            "enc_hid_dim": enc_hid_dim,
+            "dec_hid_dim": dec_hid_dim,
+            "load_seconds": round(load_seconds, 3),
+            "dataset_name": self.cfg.dataset_name,
+            "train_samples_for_vocab": self.cfg.train_samples_for_vocab,
+            "min_freq": self.cfg.min_freq,
+            "max_vocab_size": self.cfg.max_vocab_size,
+            "max_src_len": self.cfg.max_src_len,
+            "max_tgt_len": self.cfg.max_tgt_len,
+            "decode_num_beams": self.cfg.decode_num_beams,
+            "decode_top_k": self.cfg.decode_top_k,
+            "decode_length_penalty": self.cfg.decode_length_penalty,
+            "decode_comma_penalty": self.cfg.decode_comma_penalty,
+            "no_repeat_ngram_size": self.cfg.no_repeat_ngram_size,
+            "no_repeat_punct": self.cfg.no_repeat_punct,
+        }
+        self.last_summary_stats = {}
 
         return f"Loaded checkpoint on {self.device.type.upper()} | vocab={len(vocab)}"
 
-    def _encode_source(self, text: str) -> list[int]:
+    def _encode_source(self, text: str) -> tuple[list[int], int, int]:
         assert self.vocab is not None
         src_tokens = tokenize_vi(text)
-        src_ids = [self.vocab.stoi(tok) for tok in src_tokens][: self.cfg.max_src_len - 1]
+        src_tokens_raw_len = len(src_tokens)
+        src_tokens = src_tokens[: self.cfg.max_src_len - 1]
+        src_ids = [self.vocab.stoi(tok) for tok in src_tokens]
         src_ids.append(EOS_IDX)
-        return src_ids
+        return src_ids, src_tokens_raw_len, len(src_tokens)
 
     def _decode_ids(self, ids: list[int]) -> str:
         assert self.vocab is not None
@@ -752,16 +785,45 @@ class LSTMSummarizerEngine:
 
         clean = text.strip()
         if not clean:
+            self.last_summary_stats = {
+                "ran_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "summary_seconds": 0.0,
+                "input_chars": 0,
+                "input_words": 0,
+                "src_tokens_raw": 0,
+                "src_tokens_used": 0,
+                "src_truncated": False,
+                "generated_token_ids": 0,
+                "output_words": 0,
+            }
             return ""
 
-        src_ids = self._encode_source(clean)
+        infer_start = time.perf_counter()
+        src_ids, src_tokens_raw_len, src_tokens_used_len = self._encode_source(clean)
         src_tensor = torch.tensor(src_ids, dtype=torch.long, device=self.device).unsqueeze(0)
 
         with torch.no_grad():
             encoder_outputs, hidden, cell = self.model.encoder(src_tensor)
             generated = self._beam_search_ids(encoder_outputs, hidden, cell)
 
-        return self._decode_ids(generated)
+        summary = self._decode_ids(generated)
+        infer_seconds = float(time.perf_counter() - infer_start)
+        self.last_summary_stats = {
+            "ran_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "summary_seconds": round(infer_seconds, 4),
+            "input_chars": len(clean),
+            "input_words": len(clean.split()),
+            "src_tokens_raw": src_tokens_raw_len,
+            "src_tokens_used": src_tokens_used_len,
+            "src_truncated": bool(src_tokens_raw_len > src_tokens_used_len),
+            "generated_token_ids": len(generated),
+            "output_words": len(summary.split()) if summary else 0,
+            "decode_num_beams": self.cfg.decode_num_beams,
+            "decode_top_k": self.cfg.decode_top_k,
+            "no_repeat_ngram_size": self.cfg.no_repeat_ngram_size,
+            "max_token_repeats": self.cfg.max_token_repeats,
+        }
+        return summary
 
 
 class LSTMSummaryApp(tk.Tk):
@@ -773,6 +835,11 @@ class LSTMSummaryApp(tk.Tk):
 
         self.busy = False
         self.engine: LSTMSummarizerEngine | None = None
+        self.action_buttons: list[ttk.Button] = []
+        self.current_input_file: Path | None = None
+        self.run_history: list[dict[str, object]] = []
+        self.notebook: ttk.Notebook | None = None
+        self.metrics_tab: ttk.Frame | None = None
 
         base_dir = Path(__file__).resolve().parent
         default_ckpt = base_dir / "seq2seq_lstm_attention_best.pt"
@@ -788,6 +855,7 @@ class LSTMSummaryApp(tk.Tk):
         self.status_var = tk.StringVar(value="Ready")
 
         self._build_ui()
+        self._bind_shortcuts()
 
     def _build_ui(self) -> None:
         root = ttk.Frame(self, padding=10)
@@ -827,27 +895,231 @@ class LSTMSummaryApp(tk.Tk):
 
         cfg_frame.columnconfigure(1, weight=1)
 
-        text_frame = ttk.Frame(root)
-        text_frame.pack(fill=tk.BOTH, expand=True, pady=(10, 0))
+        notebook = ttk.Notebook(root)
+        notebook.pack(fill=tk.BOTH, expand=True, pady=(10, 0))
+        self.notebook = notebook
+
+        summarize_tab = ttk.Frame(notebook, padding=2)
+        metrics_tab = ttk.Frame(notebook, padding=6)
+        self.metrics_tab = metrics_tab
+        notebook.add(summarize_tab, text="Summarizer")
+        notebook.add(metrics_tab, text="Run Metrics")
+
+        text_frame = ttk.Frame(summarize_tab)
+        text_frame.pack(fill=tk.BOTH, expand=True)
 
         input_frame = ttk.LabelFrame(text_frame, text="Input Article", padding=8)
         input_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
 
-        self.input_text = tk.Text(input_frame, wrap=tk.WORD, font=("Consolas", 11))
-        self.input_text.pack(fill=tk.BOTH, expand=True)
+        input_box = ttk.Frame(input_frame)
+        input_box.pack(fill=tk.BOTH, expand=True)
+
+        self.input_text = tk.Text(input_box, wrap=tk.WORD, font=("Consolas", 11))
+        self.input_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        input_scroll = ttk.Scrollbar(input_box, orient=tk.VERTICAL, command=self.input_text.yview)
+        input_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.input_text.configure(yscrollcommand=input_scroll.set)
 
         output_frame = ttk.LabelFrame(text_frame, text="Generated Summary", padding=8)
         output_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(6, 0))
 
-        self.output_text = tk.Text(output_frame, wrap=tk.WORD, font=("Consolas", 11))
-        self.output_text.pack(fill=tk.BOTH, expand=True)
+        output_box = ttk.Frame(output_frame)
+        output_box.pack(fill=tk.BOTH, expand=True)
 
-        action_frame = ttk.Frame(root)
+        self.output_text = tk.Text(output_box, wrap=tk.WORD, font=("Consolas", 11))
+        self.output_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        output_scroll = ttk.Scrollbar(output_box, orient=tk.VERTICAL, command=self.output_text.yview)
+        output_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.output_text.configure(yscrollcommand=output_scroll.set)
+
+        action_frame = ttk.Frame(summarize_tab)
         action_frame.pack(fill=tk.X, pady=(10, 0))
 
-        ttk.Button(action_frame, text="Summarize", command=self._summarize).pack(side=tk.LEFT)
-        ttk.Button(action_frame, text="Clear", command=self._clear_texts).pack(side=tk.LEFT, padx=(8, 0))
+        open_btn = ttk.Button(action_frame, text="Open TXT", command=self._open_input_txt)
+        open_btn.pack(side=tk.LEFT)
+        self._register_action_button(open_btn)
+
+        summarize_btn = ttk.Button(action_frame, text="Summarize", command=self._summarize)
+        summarize_btn.pack(side=tk.LEFT, padx=(8, 0))
+        self._register_action_button(summarize_btn)
+
+        export_btn = ttk.Button(action_frame, text="Export Summary", command=self._export_summary_txt)
+        export_btn.pack(side=tk.LEFT, padx=(8, 0))
+        self._register_action_button(export_btn)
+
+        clear_btn = ttk.Button(action_frame, text="Clear", command=self._clear_texts)
+        clear_btn.pack(side=tk.LEFT, padx=(8, 0))
+        self._register_action_button(clear_btn)
+
         ttk.Label(action_frame, textvariable=self.status_var).pack(side=tk.RIGHT)
+
+        metrics_top = ttk.Frame(metrics_tab)
+        metrics_top.pack(fill=tk.X)
+
+        ttk.Button(metrics_top, text="Refresh", command=self._refresh_metrics_tab).pack(side=tk.LEFT)
+        ttk.Button(metrics_top, text="Copy", command=self._copy_metrics_to_clipboard).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(metrics_top, text="Clear History", command=self._clear_run_history).pack(side=tk.LEFT, padx=(8, 0))
+
+        self.metrics_info_var = tk.StringVar(value="Load model and run summary to see metrics.")
+        ttk.Label(metrics_top, textvariable=self.metrics_info_var).pack(side=tk.RIGHT)
+
+        metrics_box = ttk.Frame(metrics_tab)
+        metrics_box.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+
+        self.metrics_text = tk.Text(metrics_box, wrap=tk.WORD, font=("Consolas", 10), state=tk.DISABLED)
+        self.metrics_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        metrics_scroll = ttk.Scrollbar(metrics_box, orient=tk.VERTICAL, command=self.metrics_text.yview)
+        metrics_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.metrics_text.configure(yscrollcommand=metrics_scroll.set)
+
+        self._refresh_metrics_tab()
+
+    def _bind_shortcuts(self) -> None:
+        self.bind_all("<Control-o>", lambda _event: self._open_input_txt())
+        self.bind_all("<Control-s>", lambda _event: self._export_summary_txt())
+        self.bind_all("<Control-Return>", lambda _event: self._summarize())
+        self.bind_all("<F5>", lambda _event: self._refresh_metrics_tab())
+
+    def _register_action_button(self, button: ttk.Button) -> None:
+        self.action_buttons.append(button)
+
+    def _set_busy(self, busy: bool) -> None:
+        self.busy = busy
+        state = tk.DISABLED if busy else tk.NORMAL
+        for button in self.action_buttons:
+            button.configure(state=state)
+        self.configure(cursor="watch" if busy else "")
+
+    def _format_metric_value(self, value: object) -> str:
+        if isinstance(value, float):
+            return f"{value:.4f}"
+        return str(value)
+
+    def _format_metric_block(self, title: str, pairs: list[tuple[str, object]]) -> str:
+        lines = [f"[{title}]"]
+        for key, value in pairs:
+            lines.append(f"{key:<28}: {self._format_metric_value(value)}")
+        lines.append("")
+        return "\n".join(lines)
+
+    def _append_run_history(self, stats: dict[str, object]) -> None:
+        if not stats:
+            return
+        self.run_history.append(dict(stats))
+        if len(self.run_history) > 20:
+            self.run_history = self.run_history[-20:]
+
+    def _clear_run_history(self) -> None:
+        self.run_history = []
+        self._refresh_metrics_tab()
+        self.status_var.set("Run history cleared")
+
+    def _copy_metrics_to_clipboard(self) -> None:
+        content = self.metrics_text.get("1.0", tk.END).strip()
+        if not content:
+            messagebox.showwarning("No metrics", "Metrics tab is empty.")
+            return
+        self.clipboard_clear()
+        self.clipboard_append(content)
+        self.status_var.set("Copied metrics to clipboard")
+
+    def _show_metrics_tab(self) -> None:
+        if self.notebook is not None and self.metrics_tab is not None:
+            self.notebook.select(self.metrics_tab)
+
+    def _refresh_metrics_tab(self) -> None:
+        model_pairs: list[tuple[str, object]]
+        decode_pairs: list[tuple[str, object]]
+        summary_pairs: list[tuple[str, object]]
+
+        if self.engine is None:
+            model_pairs = [("state", "Model not loaded")]
+            decode_pairs = [("state", "Model not loaded")]
+            summary_pairs = [("state", "No summary run yet")]
+        else:
+            info = self.engine.model_info or {}
+            last = self.engine.last_summary_stats or {}
+            model_pairs = [
+                ("state", "Loaded" if info else "Loading not finished"),
+                ("loaded_at", info.get("loaded_at", "-")),
+                ("checkpoint", info.get("checkpoint_path", "-")),
+                ("device", info.get("device", "-")),
+                ("vocab_size", info.get("vocab_size", "-")),
+                ("model_params", info.get("model_params", "-")),
+                ("emb/enc/dec", f"{info.get('emb_dim', '-')} / {info.get('enc_hid_dim', '-')} / {info.get('dec_hid_dim', '-')}"),
+                ("load_seconds", info.get("load_seconds", "-")),
+                ("dataset_name", info.get("dataset_name", "-")),
+                ("train_samples_for_vocab", info.get("train_samples_for_vocab", "-")),
+                ("min_freq", info.get("min_freq", "-")),
+                ("max_vocab_size", info.get("max_vocab_size", "-")),
+            ]
+            decode_pairs = [
+                ("max_src_len", info.get("max_src_len", "-")),
+                ("max_tgt_len", info.get("max_tgt_len", "-")),
+                ("decode_num_beams", info.get("decode_num_beams", "-")),
+                ("decode_top_k", info.get("decode_top_k", "-")),
+                ("decode_length_penalty", info.get("decode_length_penalty", "-")),
+                ("decode_comma_penalty", info.get("decode_comma_penalty", "-")),
+                ("no_repeat_ngram_size", info.get("no_repeat_ngram_size", "-")),
+                ("no_repeat_punct", info.get("no_repeat_punct", "-")),
+            ]
+            summary_pairs = [
+                ("ran_at", last.get("ran_at", "-")),
+                ("summary_seconds", last.get("summary_seconds", "-")),
+                ("input_chars", last.get("input_chars", "-")),
+                ("input_words", last.get("input_words", "-")),
+                ("src_tokens_raw", last.get("src_tokens_raw", "-")),
+                ("src_tokens_used", last.get("src_tokens_used", "-")),
+                ("src_truncated", last.get("src_truncated", "-")),
+                ("generated_token_ids", last.get("generated_token_ids", "-")),
+                ("output_words", last.get("output_words", "-")),
+                ("decode_num_beams", last.get("decode_num_beams", info.get("decode_num_beams", "-"))),
+                ("decode_top_k", last.get("decode_top_k", info.get("decode_top_k", "-"))),
+            ]
+
+        history_lines = ["[Recent Runs]"]
+        if not self.run_history:
+            history_lines.append("No run history yet.")
+        else:
+            for idx, run in enumerate(reversed(self.run_history[-10:]), start=1):
+                history_lines.append(
+                    (
+                        f"{idx:>2}. {run.get('ran_at', '-')}"
+                        f" | sec={self._format_metric_value(run.get('summary_seconds', '-'))}"
+                        f" | in_w={run.get('input_words', '-')}"
+                        f" | out_w={run.get('output_words', '-')}"
+                        f" | src={run.get('src_tokens_used', '-')}/{run.get('src_tokens_raw', '-')}"
+                    )
+                )
+        history_lines.append("")
+
+        content = "\n".join(
+            [
+                self._format_metric_block("Model", model_pairs),
+                self._format_metric_block("Decode Config", decode_pairs),
+                self._format_metric_block("Last Summary", summary_pairs),
+                "\n".join(history_lines),
+            ]
+        ).strip()
+
+        self.metrics_text.configure(state=tk.NORMAL)
+        self.metrics_text.delete("1.0", tk.END)
+        self.metrics_text.insert(tk.END, content)
+        self.metrics_text.configure(state=tk.DISABLED)
+
+        self.metrics_info_var.set(f"Updated: {datetime.now().strftime('%H:%M:%S')} | Runs: {len(self.run_history)}")
+
+    def _read_text_file(self, path: Path) -> str:
+        encodings = ("utf-8-sig", "utf-8", "cp1258", "latin-1")
+        for encoding in encodings:
+            try:
+                return path.read_text(encoding=encoding)
+            except UnicodeDecodeError:
+                continue
+        return path.read_text(encoding="utf-8", errors="replace")
 
     def _pick_checkpoint(self) -> None:
         chosen = filedialog.askopenfilename(
@@ -864,7 +1136,7 @@ class LSTMSummaryApp(tk.Tk):
         if self.busy:
             return
 
-        self.busy = True
+        self._set_busy(True)
 
         def runner():
             try:
@@ -876,11 +1148,61 @@ class LSTMSummaryApp(tk.Tk):
                 else:
                     self.after(0, lambda err=err: messagebox.showerror("Error", str(err)))
             finally:
-                self.busy = False
-                if on_done is not None:
-                    self.after(0, on_done)
+                def finalize():
+                    self._set_busy(False)
+                    if on_done is not None:
+                        on_done()
+
+                self.after(0, finalize)
 
         threading.Thread(target=runner, daemon=True).start()
+
+    def _open_input_txt(self) -> None:
+        chosen = filedialog.askopenfilename(
+            title="Open input article (.txt)",
+            filetypes=[("Text files", "*.txt"), ("All files", "*.*")],
+        )
+        if not chosen:
+            return
+
+        path = Path(chosen)
+        try:
+            text = self._read_text_file(path)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Open TXT Error", str(exc))
+            return
+
+        self.input_text.delete("1.0", tk.END)
+        self.input_text.insert(tk.END, text)
+        self.current_input_file = path
+        self.status_var.set(f"Loaded input file: {path.name}")
+
+    def _export_summary_txt(self) -> None:
+        summary = self.output_text.get("1.0", tk.END).strip()
+        if not summary:
+            messagebox.showwarning("Empty output", "No summary to export.")
+            return
+
+        default_name = "summary.txt"
+        if self.current_input_file is not None:
+            default_name = f"{self.current_input_file.stem}_summary.txt"
+
+        target = filedialog.asksaveasfilename(
+            title="Export summary",
+            defaultextension=".txt",
+            initialfile=default_name,
+            filetypes=[("Text files", "*.txt"), ("Markdown", "*.md"), ("All files", "*.*")],
+        )
+        if not target:
+            return
+
+        try:
+            Path(target).write_text(summary, encoding="utf-8")
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Export Error", str(exc))
+            return
+
+        self.status_var.set(f"Saved summary: {Path(target).name}")
 
     def _build_cfg_from_ui(self) -> InferenceConfig:
         max_tgt_len = int(self.max_tgt_len_var.get())
@@ -910,10 +1232,14 @@ class LSTMSummaryApp(tk.Tk):
             engine = LSTMSummarizerEngine(cfg=cfg, status_cb=self._set_status)
             message = engine.load(checkpoint)
             self.engine = engine
+            self.run_history = []
+            self.after(0, self._refresh_metrics_tab)
+            self.after(0, self._show_metrics_tab)
             self._set_status(message)
 
         def on_error(exc: Exception):
             self.status_var.set("Load failed")
+            self._refresh_metrics_tab()
             messagebox.showerror("Load Model Error", str(exc))
 
         self._run_in_thread(job, on_error=on_error)
@@ -931,14 +1257,21 @@ class LSTMSummaryApp(tk.Tk):
         def job():
             self._set_status("Summarizing...")
             summary = self.engine.summarize(article)
-            self.after(0, lambda: self._set_output(summary))
+            stats = dict(self.engine.last_summary_stats)
+            self.after(0, lambda summary=summary, stats=stats: self._on_summary_done(summary, stats))
             self._set_status("Done")
 
         def on_error(exc: Exception):
             self.status_var.set("Summarization failed")
+            self._refresh_metrics_tab()
             messagebox.showerror("Summarization Error", str(exc))
 
         self._run_in_thread(job, on_error=on_error)
+
+    def _on_summary_done(self, summary: str, stats: dict[str, object]) -> None:
+        self._set_output(summary)
+        self._append_run_history(stats)
+        self._refresh_metrics_tab()
 
     def _set_output(self, text: str) -> None:
         self.output_text.delete("1.0", tk.END)
@@ -948,6 +1281,7 @@ class LSTMSummaryApp(tk.Tk):
         self.input_text.delete("1.0", tk.END)
         self.output_text.delete("1.0", tk.END)
         self.status_var.set("Ready")
+        self._refresh_metrics_tab()
 
 
 def main() -> None:
