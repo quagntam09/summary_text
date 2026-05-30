@@ -16,7 +16,7 @@ import threading
 import time
 import tkinter as tk
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -25,6 +25,7 @@ import torch
 import torch.nn as nn
 from datasets import load_dataset
 from underthesea import word_tokenize
+from summary_lstm_shared_config import SharedLSTMConfig, load_shared_config, save_shared_config
 
 
 APP_TITLE = "Vietnamese Summarization (LSTM + Attention)"
@@ -44,7 +45,7 @@ SPECIAL_TOKENS = {
 DEFAULT_DATASET_NAME = "vohuutridung/yuhthe-ws-vietnews"
 DEFAULT_TRAIN_SAMPLES_FOR_VOCAB = 10000
 DEFAULT_MIN_FREQ = 5
-DEFAULT_MAX_VOCAB_SIZE = 30000
+DEFAULT_MAX_VOCAB_SIZE = 40000
 VOCAB_CACHE_VERSION = 2
 
 # Must match the data-quality filter used when training checkpoint in notebook.
@@ -76,8 +77,8 @@ DEFAULT_POSTPROCESS_REDUCE_COMMA = True
 DEFAULT_POSTPROCESS_MAX_COMMA_RATIO = 0.18
 
 DEFAULT_EMB_DIM = 256
-DEFAULT_ENC_HID_DIM = 256
-DEFAULT_DEC_HID_DIM = 256
+DEFAULT_ENC_HID_DIM = 384
+DEFAULT_DEC_HID_DIM = 384
 DEFAULT_ENC_DROPOUT = 0.4
 DEFAULT_DEC_DROPOUT = 0.3
 
@@ -841,17 +842,18 @@ class LSTMSummaryApp(tk.Tk):
         self.notebook: ttk.Notebook | None = None
         self.metrics_tab: ttk.Frame | None = None
 
-        base_dir = Path(__file__).resolve().parent
-        default_ckpt = base_dir / "seq2seq_lstm_attention_best.pt"
+        self.base_dir = Path(__file__).resolve().parent
+        self.shared_cfg: SharedLSTMConfig = load_shared_config()
+        default_ckpt = self._resolve_checkpoint_path(Path(self.shared_cfg.checkpoint_path))
 
         self.ckpt_var = tk.StringVar(value=str(default_ckpt))
-        self.dataset_var = tk.StringVar(value=DEFAULT_DATASET_NAME)
-        self.train_samples_var = tk.IntVar(value=DEFAULT_TRAIN_SAMPLES_FOR_VOCAB)
-        self.min_freq_var = tk.IntVar(value=DEFAULT_MIN_FREQ)
-        self.max_vocab_var = tk.IntVar(value=DEFAULT_MAX_VOCAB_SIZE)
-        self.max_src_len_var = tk.IntVar(value=DEFAULT_MAX_SRC_LEN)
-        self.max_tgt_len_var = tk.IntVar(value=DEFAULT_MAX_TGT_LEN)
-        self.no_repeat_punct_var = tk.BooleanVar(value=DEFAULT_NO_REPEAT_PUNCT)
+        self.dataset_var = tk.StringVar(value=self.shared_cfg.dataset_name)
+        self.train_samples_var = tk.IntVar(value=self.shared_cfg.train_samples_for_vocab)
+        self.min_freq_var = tk.IntVar(value=self.shared_cfg.min_freq)
+        self.max_vocab_var = tk.IntVar(value=self.shared_cfg.max_vocab_size)
+        self.max_src_len_var = tk.IntVar(value=self.shared_cfg.max_src_len)
+        self.max_tgt_len_var = tk.IntVar(value=self.shared_cfg.max_tgt_len)
+        self.no_repeat_punct_var = tk.BooleanVar(value=self.shared_cfg.no_repeat_punct)
         self.status_var = tk.StringVar(value="Ready")
 
         self._build_ui()
@@ -1121,6 +1123,19 @@ class LSTMSummaryApp(tk.Tk):
                 continue
         return path.read_text(encoding="utf-8", errors="replace")
 
+    def _resolve_checkpoint_path(self, checkpoint: Path) -> Path:
+        candidate = checkpoint.expanduser()
+        if not candidate.is_absolute():
+            candidate = self.base_dir / candidate
+        return candidate
+
+    def _to_shared_checkpoint_path(self, checkpoint: Path) -> str:
+        resolved = checkpoint.expanduser().resolve()
+        try:
+            return str(resolved.relative_to(self.base_dir.resolve()))
+        except ValueError:
+            return str(resolved)
+
     def _pick_checkpoint(self) -> None:
         chosen = filedialog.askopenfilename(
             title="Select checkpoint (.pt)",
@@ -1205,37 +1220,73 @@ class LSTMSummaryApp(tk.Tk):
         self.status_var.set(f"Saved summary: {Path(target).name}")
 
     def _build_cfg_from_ui(self) -> InferenceConfig:
+        shared = self.shared_cfg
         max_tgt_len = int(self.max_tgt_len_var.get())
-        dynamic_min_tgt_len = max(DEFAULT_MIN_TGT_LEN, int(max_tgt_len * 0.35))
+        dynamic_min_tgt_len = max(1, min(max_tgt_len - 1, int(max_tgt_len * 0.35)))
+        configured_min_tgt_len = int(shared.min_tgt_len)
+        if configured_min_tgt_len <= 0 or configured_min_tgt_len >= max_tgt_len:
+            configured_min_tgt_len = dynamic_min_tgt_len
+
         return InferenceConfig(
             dataset_name=self.dataset_var.get().strip(),
             train_samples_for_vocab=int(self.train_samples_var.get()),
             min_freq=int(self.min_freq_var.get()),
             max_vocab_size=int(self.max_vocab_var.get()),
+            min_article_tokens=int(shared.min_article_tokens),
+            max_article_tokens=int(shared.max_article_tokens),
+            min_abstract_tokens=int(shared.min_abstract_tokens),
+            max_abstract_tokens=int(shared.max_abstract_tokens),
+            min_compression_ratio=float(shared.min_compression_ratio),
+            max_compression_ratio=float(shared.max_compression_ratio),
+            max_noise_char_ratio=float(shared.max_noise_char_ratio),
+            min_article_unique_ratio=float(shared.min_article_unique_ratio),
+            min_abstract_unique_ratio=float(shared.min_abstract_unique_ratio),
+            enable_dedup=bool(shared.enable_dedup),
+            dedup_on_pair=bool(shared.dedup_on_pair),
+            enable_punct_noise_filter=bool(shared.enable_punct_noise_filter),
+            punct_run_threshold=int(shared.punct_run_threshold),
             max_src_len=int(self.max_src_len_var.get()),
             max_tgt_len=max_tgt_len,
-            min_tgt_len=dynamic_min_tgt_len,
-            emb_dim=DEFAULT_EMB_DIM,
-            enc_hid_dim=DEFAULT_ENC_HID_DIM,
-            dec_hid_dim=DEFAULT_DEC_HID_DIM,
-            enc_dropout=DEFAULT_ENC_DROPOUT,
-            dec_dropout=DEFAULT_DEC_DROPOUT,
+            min_tgt_len=configured_min_tgt_len,
+            no_repeat_ngram_size=int(shared.no_repeat_ngram_size),
+            decode_top_k=int(shared.decode_top_k),
+            max_token_repeats=int(shared.max_token_repeats),
+            decode_num_beams=int(shared.decode_num_beams),
+            decode_length_penalty=float(shared.decode_length_penalty),
+            decode_comma_penalty=float(shared.decode_comma_penalty),
+            decode_block_consecutive_punct=bool(shared.decode_block_consecutive_punct),
+            postprocess_reduce_comma=bool(shared.postprocess_reduce_comma),
+            postprocess_max_comma_ratio=float(shared.postprocess_max_comma_ratio),
+            emb_dim=int(shared.emb_dim),
+            enc_hid_dim=int(shared.enc_hid_dim),
+            dec_hid_dim=int(shared.dec_hid_dim),
+            enc_dropout=float(shared.enc_dropout),
+            dec_dropout=float(shared.dec_dropout),
             no_repeat_punct=bool(self.no_repeat_punct_var.get()),
         )
 
     def _load_model(self) -> None:
-        checkpoint = Path(self.ckpt_var.get().strip())
+        checkpoint_raw = self.ckpt_var.get().strip()
+        checkpoint = self._resolve_checkpoint_path(Path(checkpoint_raw))
         cfg = self._build_cfg_from_ui()
 
         def job():
             self._set_status("Loading model...")
             engine = LSTMSummarizerEngine(cfg=cfg, status_cb=self._set_status)
             message = engine.load(checkpoint)
+            warning_suffix = ""
+            try:
+                shared_payload = asdict(cfg)
+                shared_payload["checkpoint_path"] = self._to_shared_checkpoint_path(checkpoint)
+                self.shared_cfg = save_shared_config(shared_payload)
+            except Exception as exc:  # noqa: BLE001
+                warning_suffix = f" | Config sync warning: {exc}"
             self.engine = engine
             self.run_history = []
+            self.after(0, lambda: self.ckpt_var.set(str(checkpoint)))
             self.after(0, self._refresh_metrics_tab)
             self.after(0, self._show_metrics_tab)
-            self._set_status(message)
+            self._set_status(message + warning_suffix)
 
         def on_error(exc: Exception):
             self.status_var.set("Load failed")
