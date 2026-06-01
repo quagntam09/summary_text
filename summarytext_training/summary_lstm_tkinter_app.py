@@ -1,12 +1,3 @@
-"""Tkinter app for Vietnamese summarization with Seq2Seq LSTM + Attention.
-
-This app is independent from existing apps/files in the repository.
-It loads checkpoint from `summary_training.ipynb` training output.
-
-Usage:
-    ./venv/bin/python summary_lstm_tkinter_app.py
-"""
-
 from __future__ import annotations
 
 import json
@@ -25,10 +16,10 @@ import torch
 import torch.nn as nn
 from datasets import load_dataset
 from underthesea import word_tokenize
-from summary_lstm_shared_config import SharedLSTMConfig, load_shared_config, save_shared_config
+from summary_lstm_shared_config import SHARED_CONFIG_PATH, SharedLSTMConfig, load_shared_config
 
 
-APP_TITLE = "Vietnamese Summarization (LSTM + Attention)"
+APP_TITLE = "Vietnamese News Summarization"
 
 PAD_IDX = 0
 SOS_IDX = 1
@@ -42,47 +33,7 @@ SPECIAL_TOKENS = {
     "<UNK>": UNK_IDX,
 }
 
-DEFAULT_DATASET_NAME = "vohuutridung/yuhthe-ws-vietnews"
-DEFAULT_TRAIN_SAMPLES_FOR_VOCAB = 10000
-DEFAULT_MIN_FREQ = 5
-DEFAULT_MAX_VOCAB_SIZE = 40000
 VOCAB_CACHE_VERSION = 2
-
-# Must match the data-quality filter used when training checkpoint in notebook.
-DEFAULT_MIN_ARTICLE_TOKENS = 35
-DEFAULT_MAX_ARTICLE_TOKENS = 1200
-DEFAULT_MIN_ABSTRACT_TOKENS = 6
-DEFAULT_MAX_ABSTRACT_TOKENS = 180
-DEFAULT_MIN_COMPRESSION_RATIO = 0.02
-DEFAULT_MAX_COMPRESSION_RATIO = 0.80
-DEFAULT_MAX_NOISE_CHAR_RATIO = 0.25
-DEFAULT_MIN_ARTICLE_UNIQUE_RATIO = 0.12
-DEFAULT_MIN_ABSTRACT_UNIQUE_RATIO = 0.30
-DEFAULT_ENABLE_DEDUP = True
-DEFAULT_DEDUP_ON_PAIR = True
-DEFAULT_ENABLE_PUNCT_NOISE_FILTER = True
-DEFAULT_PUNCT_RUN_THRESHOLD = 3
-
-DEFAULT_MAX_SRC_LEN = 180
-DEFAULT_MAX_TGT_LEN = 72
-DEFAULT_MIN_TGT_LEN = 14
-DEFAULT_NO_REPEAT_NGRAM_SIZE = 3
-DEFAULT_DECODE_TOP_K = 30
-DEFAULT_MAX_TOKEN_REPEATS = 2
-DEFAULT_DECODE_NUM_BEAMS = 4
-DEFAULT_DECODE_LENGTH_PENALTY = 1.1
-DEFAULT_DECODE_COMMA_PENALTY = 0.35
-DEFAULT_DECODE_BLOCK_CONSECUTIVE_PUNCT = True
-DEFAULT_POSTPROCESS_REDUCE_COMMA = True
-DEFAULT_POSTPROCESS_MAX_COMMA_RATIO = 0.18
-
-DEFAULT_EMB_DIM = 256
-DEFAULT_ENC_HID_DIM = 384
-DEFAULT_DEC_HID_DIM = 384
-DEFAULT_ENC_DROPOUT = 0.4
-DEFAULT_DEC_DROPOUT = 0.3
-
-DEFAULT_NO_REPEAT_PUNCT = True
 
 
 def normalize_text(text: str) -> str:
@@ -415,41 +366,41 @@ class Seq2Seq(nn.Module):
 
 @dataclass
 class InferenceConfig:
-    dataset_name: str = DEFAULT_DATASET_NAME
-    train_samples_for_vocab: int = DEFAULT_TRAIN_SAMPLES_FOR_VOCAB
-    min_freq: int = DEFAULT_MIN_FREQ
-    max_vocab_size: int = DEFAULT_MAX_VOCAB_SIZE
-    min_article_tokens: int = DEFAULT_MIN_ARTICLE_TOKENS
-    max_article_tokens: int = DEFAULT_MAX_ARTICLE_TOKENS
-    min_abstract_tokens: int = DEFAULT_MIN_ABSTRACT_TOKENS
-    max_abstract_tokens: int = DEFAULT_MAX_ABSTRACT_TOKENS
-    min_compression_ratio: float = DEFAULT_MIN_COMPRESSION_RATIO
-    max_compression_ratio: float = DEFAULT_MAX_COMPRESSION_RATIO
-    max_noise_char_ratio: float = DEFAULT_MAX_NOISE_CHAR_RATIO
-    min_article_unique_ratio: float = DEFAULT_MIN_ARTICLE_UNIQUE_RATIO
-    min_abstract_unique_ratio: float = DEFAULT_MIN_ABSTRACT_UNIQUE_RATIO
-    enable_dedup: bool = DEFAULT_ENABLE_DEDUP
-    dedup_on_pair: bool = DEFAULT_DEDUP_ON_PAIR
-    enable_punct_noise_filter: bool = DEFAULT_ENABLE_PUNCT_NOISE_FILTER
-    punct_run_threshold: int = DEFAULT_PUNCT_RUN_THRESHOLD
-    max_src_len: int = DEFAULT_MAX_SRC_LEN
-    max_tgt_len: int = DEFAULT_MAX_TGT_LEN
-    min_tgt_len: int = DEFAULT_MIN_TGT_LEN
-    no_repeat_ngram_size: int = DEFAULT_NO_REPEAT_NGRAM_SIZE
-    decode_top_k: int = DEFAULT_DECODE_TOP_K
-    max_token_repeats: int = DEFAULT_MAX_TOKEN_REPEATS
-    decode_num_beams: int = DEFAULT_DECODE_NUM_BEAMS
-    decode_length_penalty: float = DEFAULT_DECODE_LENGTH_PENALTY
-    decode_comma_penalty: float = DEFAULT_DECODE_COMMA_PENALTY
-    decode_block_consecutive_punct: bool = DEFAULT_DECODE_BLOCK_CONSECUTIVE_PUNCT
-    postprocess_reduce_comma: bool = DEFAULT_POSTPROCESS_REDUCE_COMMA
-    postprocess_max_comma_ratio: float = DEFAULT_POSTPROCESS_MAX_COMMA_RATIO
-    emb_dim: int = DEFAULT_EMB_DIM
-    enc_hid_dim: int = DEFAULT_ENC_HID_DIM
-    dec_hid_dim: int = DEFAULT_DEC_HID_DIM
-    enc_dropout: float = DEFAULT_ENC_DROPOUT
-    dec_dropout: float = DEFAULT_DEC_DROPOUT
-    no_repeat_punct: bool = DEFAULT_NO_REPEAT_PUNCT
+    dataset_name: str
+    train_samples_for_vocab: int
+    min_freq: int
+    max_vocab_size: int
+    min_article_tokens: int
+    max_article_tokens: int
+    min_abstract_tokens: int
+    max_abstract_tokens: int
+    min_compression_ratio: float
+    max_compression_ratio: float
+    max_noise_char_ratio: float
+    min_article_unique_ratio: float
+    min_abstract_unique_ratio: float
+    enable_dedup: bool
+    dedup_on_pair: bool
+    enable_punct_noise_filter: bool
+    punct_run_threshold: int
+    max_src_len: int
+    max_tgt_len: int
+    min_tgt_len: int
+    no_repeat_ngram_size: int
+    decode_top_k: int
+    max_token_repeats: int
+    decode_num_beams: int
+    decode_length_penalty: float
+    decode_comma_penalty: float
+    decode_block_consecutive_punct: bool
+    postprocess_reduce_comma: bool
+    postprocess_max_comma_ratio: float
+    emb_dim: int
+    enc_hid_dim: int
+    dec_hid_dim: int
+    enc_dropout: float
+    dec_dropout: float
+    no_repeat_punct: bool
 
 
 class LSTMSummarizerEngine:
@@ -832,7 +783,7 @@ class LSTMSummaryApp(tk.Tk):
         super().__init__()
         self.title(APP_TITLE)
         self.geometry("1180x780")
-        self.minsize(960, 680)
+        self.resizable(False, False)
 
         self.busy = False
         self.engine: LSTMSummarizerEngine | None = None
@@ -841,71 +792,34 @@ class LSTMSummaryApp(tk.Tk):
         self.run_history: list[dict[str, object]] = []
         self.notebook: ttk.Notebook | None = None
         self.metrics_tab: ttk.Frame | None = None
+        self.config_tab: ttk.Frame | None = None
+        self.config_text: tk.Text | None = None
 
         self.base_dir = Path(__file__).resolve().parent
         self.shared_cfg: SharedLSTMConfig = load_shared_config()
-        default_ckpt = self._resolve_checkpoint_path(Path(self.shared_cfg.checkpoint_path))
-
-        self.ckpt_var = tk.StringVar(value=str(default_ckpt))
-        self.dataset_var = tk.StringVar(value=self.shared_cfg.dataset_name)
-        self.train_samples_var = tk.IntVar(value=self.shared_cfg.train_samples_for_vocab)
-        self.min_freq_var = tk.IntVar(value=self.shared_cfg.min_freq)
-        self.max_vocab_var = tk.IntVar(value=self.shared_cfg.max_vocab_size)
-        self.max_src_len_var = tk.IntVar(value=self.shared_cfg.max_src_len)
-        self.max_tgt_len_var = tk.IntVar(value=self.shared_cfg.max_tgt_len)
-        self.no_repeat_punct_var = tk.BooleanVar(value=self.shared_cfg.no_repeat_punct)
-        self.status_var = tk.StringVar(value="Ready")
+        self.checkpoint_path = self._resolve_checkpoint_path(Path(self.shared_cfg.checkpoint_path))
+        self.status_var = tk.StringVar(value="Initializing...")
 
         self._build_ui()
         self._bind_shortcuts()
+        self.after(120, self._auto_load_model)
 
     def _build_ui(self) -> None:
         root = ttk.Frame(self, padding=10)
         root.pack(fill=tk.BOTH, expand=True)
 
-        cfg_frame = ttk.LabelFrame(root, text="Model Config", padding=10)
-        cfg_frame.pack(fill=tk.X)
-
-        ttk.Label(cfg_frame, text="Checkpoint").grid(row=0, column=0, sticky=tk.W, padx=(0, 6), pady=4)
-        ttk.Entry(cfg_frame, textvariable=self.ckpt_var).grid(row=0, column=1, sticky=tk.EW, pady=4)
-        ttk.Button(cfg_frame, text="Browse", command=self._pick_checkpoint).grid(row=0, column=2, padx=(6, 0), pady=4)
-
-        ttk.Label(cfg_frame, text="Dataset").grid(row=1, column=0, sticky=tk.W, padx=(0, 6), pady=4)
-        ttk.Entry(cfg_frame, textvariable=self.dataset_var).grid(row=1, column=1, sticky=tk.EW, pady=4)
-        ttk.Button(cfg_frame, text="Load Model", command=self._load_model).grid(row=1, column=2, padx=(6, 0), pady=4)
-
-        ttk.Label(cfg_frame, text="train_samples").grid(row=2, column=0, sticky=tk.W, padx=(0, 6), pady=4)
-        ttk.Entry(cfg_frame, textvariable=self.train_samples_var, width=12).grid(row=2, column=1, sticky=tk.W, pady=4)
-
-        ttk.Label(cfg_frame, text="min_freq").grid(row=2, column=1, sticky=tk.W, padx=(150, 0), pady=4)
-        ttk.Entry(cfg_frame, textvariable=self.min_freq_var, width=8).grid(row=2, column=1, sticky=tk.W, padx=(215, 0), pady=4)
-
-        ttk.Label(cfg_frame, text="max_vocab").grid(row=2, column=1, sticky=tk.W, padx=(310, 0), pady=4)
-        ttk.Entry(cfg_frame, textvariable=self.max_vocab_var, width=10).grid(row=2, column=1, sticky=tk.W, padx=(390, 0), pady=4)
-
-        ttk.Label(cfg_frame, text="max_src_len").grid(row=3, column=0, sticky=tk.W, padx=(0, 6), pady=4)
-        ttk.Entry(cfg_frame, textvariable=self.max_src_len_var, width=12).grid(row=3, column=1, sticky=tk.W, pady=4)
-
-        ttk.Label(cfg_frame, text="max_tgt_len").grid(row=3, column=1, sticky=tk.W, padx=(150, 0), pady=4)
-        ttk.Entry(cfg_frame, textvariable=self.max_tgt_len_var, width=8).grid(row=3, column=1, sticky=tk.W, padx=(215, 0), pady=4)
-
-        ttk.Checkbutton(
-            cfg_frame,
-            text="No immediate punctuation repetition",
-            variable=self.no_repeat_punct_var,
-        ).grid(row=3, column=1, sticky=tk.W, padx=(310, 0), pady=4)
-
-        cfg_frame.columnconfigure(1, weight=1)
-
         notebook = ttk.Notebook(root)
-        notebook.pack(fill=tk.BOTH, expand=True, pady=(10, 0))
+        notebook.pack(fill=tk.BOTH, expand=True)
         self.notebook = notebook
 
         summarize_tab = ttk.Frame(notebook, padding=2)
         metrics_tab = ttk.Frame(notebook, padding=6)
+        config_tab = ttk.Frame(notebook, padding=6)
         self.metrics_tab = metrics_tab
+        self.config_tab = config_tab
         notebook.add(summarize_tab, text="Summarizer")
         notebook.add(metrics_tab, text="Run Metrics")
+        notebook.add(config_tab, text="App Config")
 
         text_frame = ttk.Frame(summarize_tab)
         text_frame.pack(fill=tk.BOTH, expand=True)
@@ -964,7 +878,7 @@ class LSTMSummaryApp(tk.Tk):
         ttk.Button(metrics_top, text="Copy", command=self._copy_metrics_to_clipboard).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(metrics_top, text="Clear History", command=self._clear_run_history).pack(side=tk.LEFT, padx=(8, 0))
 
-        self.metrics_info_var = tk.StringVar(value="Load model and run summary to see metrics.")
+        self.metrics_info_var = tk.StringVar(value="Model is auto-loading. Run summary after load completes.")
         ttk.Label(metrics_top, textvariable=self.metrics_info_var).pack(side=tk.RIGHT)
 
         metrics_box = ttk.Frame(metrics_tab)
@@ -977,7 +891,22 @@ class LSTMSummaryApp(tk.Tk):
         metrics_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.metrics_text.configure(yscrollcommand=metrics_scroll.set)
 
+        config_top = ttk.Frame(config_tab)
+        config_top.pack(fill=tk.X)
+        ttk.Label(config_top, text=f"Config file: {SHARED_CONFIG_PATH}").pack(side=tk.LEFT)
+        ttk.Button(config_top, text="Refresh", command=self._refresh_config_tab).pack(side=tk.RIGHT)
+
+        config_box = ttk.Frame(config_tab)
+        config_box.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+        self.config_text = tk.Text(config_box, wrap=tk.NONE, font=("Consolas", 10), state=tk.DISABLED)
+        self.config_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        config_scroll_y = ttk.Scrollbar(config_box, orient=tk.VERTICAL, command=self.config_text.yview)
+        config_scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
+        self.config_text.configure(yscrollcommand=config_scroll_y.set)
+
         self._refresh_metrics_tab()
+        self._refresh_config_tab()
 
     def _bind_shortcuts(self) -> None:
         self.bind_all("<Control-o>", lambda _event: self._open_input_txt())
@@ -1028,18 +957,15 @@ class LSTMSummaryApp(tk.Tk):
         self.clipboard_append(content)
         self.status_var.set("Copied metrics to clipboard")
 
-    def _show_metrics_tab(self) -> None:
-        if self.notebook is not None and self.metrics_tab is not None:
-            self.notebook.select(self.metrics_tab)
-
     def _refresh_metrics_tab(self) -> None:
         model_pairs: list[tuple[str, object]]
         decode_pairs: list[tuple[str, object]]
         summary_pairs: list[tuple[str, object]]
 
         if self.engine is None:
-            model_pairs = [("state", "Model not loaded")]
-            decode_pairs = [("state", "Model not loaded")]
+            state_label = "Model loading..." if self.busy else "Model not loaded"
+            model_pairs = [("state", state_label)]
+            decode_pairs = [("state", state_label)]
             summary_pairs = [("state", "No summary run yet")]
         else:
             info = self.engine.model_info or {}
@@ -1129,20 +1055,28 @@ class LSTMSummaryApp(tk.Tk):
             candidate = self.base_dir / candidate
         return candidate
 
-    def _to_shared_checkpoint_path(self, checkpoint: Path) -> str:
-        resolved = checkpoint.expanduser().resolve()
-        try:
-            return str(resolved.relative_to(self.base_dir.resolve()))
-        except ValueError:
-            return str(resolved)
+    def _refresh_config_tab(self) -> None:
+        if self.config_text is None:
+            return
+        self.shared_cfg = load_shared_config()
+        self.checkpoint_path = self._resolve_checkpoint_path(Path(self.shared_cfg.checkpoint_path))
+        payload = asdict(self.shared_cfg)
+        payload["_runtime"] = {
+            "shared_config_path": str(SHARED_CONFIG_PATH.resolve()),
+            "resolved_checkpoint_path": str(self.checkpoint_path.resolve()),
+            "checkpoint_exists": self.checkpoint_path.exists(),
+            "model_loaded": self.engine is not None,
+        }
+        content = json.dumps(payload, ensure_ascii=False, indent=2)
+        self.config_text.configure(state=tk.NORMAL)
+        self.config_text.delete("1.0", tk.END)
+        self.config_text.insert(tk.END, content)
+        self.config_text.configure(state=tk.DISABLED)
 
-    def _pick_checkpoint(self) -> None:
-        chosen = filedialog.askopenfilename(
-            title="Select checkpoint (.pt)",
-            filetypes=[("PyTorch checkpoint", "*.pt"), ("All files", "*.*")],
-        )
-        if chosen:
-            self.ckpt_var.set(chosen)
+    def _auto_load_model(self) -> None:
+        if self.engine is not None or self.busy:
+            return
+        self._load_model()
 
     def _set_status(self, msg: str) -> None:
         self.after(0, lambda: self.status_var.set(msg))
@@ -1219,85 +1153,49 @@ class LSTMSummaryApp(tk.Tk):
 
         self.status_var.set(f"Saved summary: {Path(target).name}")
 
-    def _build_cfg_from_ui(self) -> InferenceConfig:
-        shared = self.shared_cfg
-        max_tgt_len = int(self.max_tgt_len_var.get())
+    def _build_cfg_from_shared(self) -> InferenceConfig:
+        payload = asdict(self.shared_cfg)
+        payload.pop("checkpoint_path", None)
+
+        max_tgt_len = int(payload["max_tgt_len"])
         dynamic_min_tgt_len = max(1, min(max_tgt_len - 1, int(max_tgt_len * 0.35)))
-        configured_min_tgt_len = int(shared.min_tgt_len)
+        configured_min_tgt_len = int(payload["min_tgt_len"])
         if configured_min_tgt_len <= 0 or configured_min_tgt_len >= max_tgt_len:
             configured_min_tgt_len = dynamic_min_tgt_len
+        payload["min_tgt_len"] = configured_min_tgt_len
 
-        return InferenceConfig(
-            dataset_name=self.dataset_var.get().strip(),
-            train_samples_for_vocab=int(self.train_samples_var.get()),
-            min_freq=int(self.min_freq_var.get()),
-            max_vocab_size=int(self.max_vocab_var.get()),
-            min_article_tokens=int(shared.min_article_tokens),
-            max_article_tokens=int(shared.max_article_tokens),
-            min_abstract_tokens=int(shared.min_abstract_tokens),
-            max_abstract_tokens=int(shared.max_abstract_tokens),
-            min_compression_ratio=float(shared.min_compression_ratio),
-            max_compression_ratio=float(shared.max_compression_ratio),
-            max_noise_char_ratio=float(shared.max_noise_char_ratio),
-            min_article_unique_ratio=float(shared.min_article_unique_ratio),
-            min_abstract_unique_ratio=float(shared.min_abstract_unique_ratio),
-            enable_dedup=bool(shared.enable_dedup),
-            dedup_on_pair=bool(shared.dedup_on_pair),
-            enable_punct_noise_filter=bool(shared.enable_punct_noise_filter),
-            punct_run_threshold=int(shared.punct_run_threshold),
-            max_src_len=int(self.max_src_len_var.get()),
-            max_tgt_len=max_tgt_len,
-            min_tgt_len=configured_min_tgt_len,
-            no_repeat_ngram_size=int(shared.no_repeat_ngram_size),
-            decode_top_k=int(shared.decode_top_k),
-            max_token_repeats=int(shared.max_token_repeats),
-            decode_num_beams=int(shared.decode_num_beams),
-            decode_length_penalty=float(shared.decode_length_penalty),
-            decode_comma_penalty=float(shared.decode_comma_penalty),
-            decode_block_consecutive_punct=bool(shared.decode_block_consecutive_punct),
-            postprocess_reduce_comma=bool(shared.postprocess_reduce_comma),
-            postprocess_max_comma_ratio=float(shared.postprocess_max_comma_ratio),
-            emb_dim=int(shared.emb_dim),
-            enc_hid_dim=int(shared.enc_hid_dim),
-            dec_hid_dim=int(shared.dec_hid_dim),
-            enc_dropout=float(shared.enc_dropout),
-            dec_dropout=float(shared.dec_dropout),
-            no_repeat_punct=bool(self.no_repeat_punct_var.get()),
-        )
+        payload["dataset_name"] = str(payload["dataset_name"]).strip()
+        return InferenceConfig(**payload)
 
     def _load_model(self) -> None:
-        checkpoint_raw = self.ckpt_var.get().strip()
-        checkpoint = self._resolve_checkpoint_path(Path(checkpoint_raw))
-        cfg = self._build_cfg_from_ui()
+        self.shared_cfg = load_shared_config()
+        self.checkpoint_path = self._resolve_checkpoint_path(Path(self.shared_cfg.checkpoint_path))
+        checkpoint = self.checkpoint_path
+        cfg = self._build_cfg_from_shared()
+        self._refresh_metrics_tab()
+        self._refresh_config_tab()
 
         def job():
             self._set_status("Loading model...")
             engine = LSTMSummarizerEngine(cfg=cfg, status_cb=self._set_status)
             message = engine.load(checkpoint)
-            warning_suffix = ""
-            try:
-                shared_payload = asdict(cfg)
-                shared_payload["checkpoint_path"] = self._to_shared_checkpoint_path(checkpoint)
-                self.shared_cfg = save_shared_config(shared_payload)
-            except Exception as exc:  # noqa: BLE001
-                warning_suffix = f" | Config sync warning: {exc}"
             self.engine = engine
             self.run_history = []
-            self.after(0, lambda: self.ckpt_var.set(str(checkpoint)))
             self.after(0, self._refresh_metrics_tab)
-            self.after(0, self._show_metrics_tab)
-            self._set_status(message + warning_suffix)
+            self.after(0, self._refresh_config_tab)
+            self._set_status(message)
 
         def on_error(exc: Exception):
             self.status_var.set("Load failed")
             self._refresh_metrics_tab()
+            self._refresh_config_tab()
             messagebox.showerror("Load Model Error", str(exc))
 
         self._run_in_thread(job, on_error=on_error)
 
     def _summarize(self) -> None:
         if self.engine is None:
-            messagebox.showwarning("Model not loaded", "Please load model first.")
+            messagebox.showwarning("Model unavailable", "Model is loading or failed to load. Check status bar.")
             return
 
         article = self.input_text.get("1.0", tk.END).strip()
@@ -1331,7 +1229,10 @@ class LSTMSummaryApp(tk.Tk):
     def _clear_texts(self) -> None:
         self.input_text.delete("1.0", tk.END)
         self.output_text.delete("1.0", tk.END)
-        self.status_var.set("Ready")
+        if self.engine is None:
+            self.status_var.set("Model is loading..." if self.busy else "Model not loaded")
+        else:
+            self.status_var.set("Ready")
         self._refresh_metrics_tab()
 
 

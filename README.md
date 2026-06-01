@@ -1,87 +1,126 @@
-# Vietnamese Text Summarization Fine-tuning
+# Vietnamese Text Summarization
 
-Dự án gồm pipeline huấn luyện mô hình tóm tắt tiếng Việt và app desktop Tkinter để suy luận nhanh.
+Dự án gồm hai nhánh tóm tắt văn bản tiếng Việt:
+
+1. `build_pytorch`: tự xây mô hình Seq2Seq LSTM + Bahdanau Attention bằng PyTorch.
+2. `finetuning`: fine-tune mô hình Seq2Seq/Transformer và hỗ trợ app Tkinter, ONNX Runtime.
 
 ## Cấu trúc chính
 
-- `train_summary.py`: chạy train/evaluate/save model.
-- `summary_tkinter_app.py`: app desktop để load model và tóm tắt văn bản.
-- `export_onnx_model.py`: export model Hugging Face sang ONNX.
-- `src/summarization/config.py`: cấu hình huấn luyện.
-- `src/summarization/data.py`: load + preprocess dataset.
-- `src/summarization/modeling.py`: khởi tạo tokenizer/model/collator.
-- `src/summarization/metrics.py`: metrics ROUGE.
-- `src/summarization/training.py`: tạo training args + trainer.
-- `src/summarization/inference.py`: hàm tóm tắt cho inference script.
+| Đường dẫn | Vai trò |
+| --- | --- |
+| `build_pytorch/summary_training.ipynb` | Notebook huấn luyện, đánh giá mô hình LSTM + Attention |
+| `build_pytorch/summary_lstm_tkinter_app.py` | App Tkinter dùng checkpoint LSTM |
+| `build_pytorch/summary_lstm_shared_config.py` | Đồng bộ cấu hình giữa notebook LSTM và app |
+| `build_pytorch/summary_lstm_shared_config.json` | Cấu hình hiện tại của app LSTM |
+| `build_pytorch/DOCS_SUMMARY_TRAINING.md` | Tài liệu kỹ thuật đầy đủ cho nhánh LSTM |
+| `build_pytorch/BAO_CAO_DO_AN_TOM_TAT_LSTM.md` | Báo cáo đồ án cho nhánh LSTM |
+| `train_summary.py` | Script train nhánh fine-tuning |
+| `finetuning/summary_finetuning.ipynb` | Notebook fine-tuning |
+| `finetuning/summary_tkinter_app.py` | App Tkinter cho model fine-tuned |
+| `finetuning/export_onnx_model.py` | Export model fine-tuned sang ONNX |
+| `finetuning/BAO_CAO_TRAINING.md` | Báo cáo nhánh fine-tuning |
 
-## 1) Chạy train + evaluate
+## Nhánh PyTorch LSTM
+
+Notebook chính:
+
+```text
+build_pytorch/summary_training.ipynb
+```
+
+Mô hình:
+
+- Encoder-Decoder Seq2Seq.
+- Encoder dùng Bidirectional LSTM.
+- Decoder dùng LSTM.
+- Bahdanau Attention.
+- Vocabulary word-level với Underthesea word tokenization.
+
+Cấu hình hiện tại:
+
+| Tham số | Giá trị |
+| --- | ---: |
+| Train / Validation / Test samples | 40000 / 5000 / 5000 |
+| Sau lọc | 32854 / 3729 / 3706 |
+| `max_src_len` / `max_tgt_len` | 256 / 64 |
+| `min_freq` / `max_vocab_size` | 5 / 40000 |
+| `emb_dim` / `enc_hid_dim` / `dec_hid_dim` | 256 / 384 / 384 |
+| Checkpoint | `build_pytorch/seq2seq_lstm_attention_best.pt` |
+
+Kết quả đánh giá hiện tại trên 500 mẫu test:
+
+| Metric | Giá trị |
+| --- | ---: |
+| ROUGE-1 | 40.4830 |
+| ROUGE-2 | 12.1886 |
+| ROUGE-L | 27.2206 |
+| TokenF1 | 0.2256 |
+| Token Accuracy | 0.0330 |
+
+Tài liệu chi tiết:
+
+```text
+build_pytorch/DOCS_SUMMARY_TRAINING.md
+build_pytorch/BAO_CAO_DO_AN_TOM_TAT_LSTM.md
+```
+
+## Chạy app LSTM
+
+Từ thư mục gốc repo:
+
+```bash
+./venv/bin/python build_pytorch/summary_lstm_tkinter_app.py
+```
+
+Chức năng app:
+
+- Chọn checkpoint `.pt`.
+- Load hoặc build vocabulary cache.
+- Nhập hoặc mở file `.txt`.
+- Sinh summary bằng beam search.
+- Xuất summary.
+- Xem thông tin model và lịch sử chạy trong tab `Run Metrics`.
+
+Phím tắt:
+
+| Phím | Chức năng |
+| --- | --- |
+| `Ctrl+O` | Mở file input |
+| `Ctrl+S` | Xuất summary |
+| `Ctrl+Enter` | Tóm tắt |
+| `F5` | Refresh metrics |
+
+## Nhánh fine-tuning
+
+Train/evaluate:
 
 ```bash
 ./venv/bin/python train_summary.py
 ```
 
-## 2) Chạy app Tkinter
+Chạy app:
 
 ```bash
-./venv/bin/python summary_tkinter_app.py
+./venv/bin/python finetuning/summary_tkinter_app.py
 ```
 
-Mặc định app dùng model dir:
-- `./vit5-vietnews-summary/best`
-
-## 3) Cách dùng app (từng bước)
-
-1. Chọn `Model dir`.
-2. Chọn `Backend` (`PyTorch` hoặc `ONNX Runtime`).
-3. Bấm `Load model` và chờ status báo `Loaded ...`.
-4. Dán văn bản vào ô `Input article` hoặc bấm `Open .txt`.
-5. Chỉnh tham số nếu cần:
-- `max_source_length`: độ dài input token tối đa.
-- `max_new_tokens`: độ dài summary sinh ra.
-- `num_beams`: beam search width.
-- `task_prefix`: tiền tố prompt (mặc định `tóm tắt: `).
-6. Bấm `Tóm tắt`.
-7. Dùng `Copy summary` hoặc `Save summary` để lấy kết quả.
-
-## 4) Phím tắt trong app
-
-- `Ctrl+Enter`: tóm tắt.
-- `Ctrl+L`: load model.
-- `Ctrl+O`: mở file `.txt`.
-- `Ctrl+S`: lưu summary.
-- `Ctrl+K`: xóa input/output.
-
-## 5) Dùng backend ONNX Runtime
-
-Nếu chưa cài ONNX backend:
+Export ONNX:
 
 ```bash
-./venv/bin/pip install "optimum-onnx[onnxruntime]"
-```
-
-Export model sang ONNX:
-
-```bash
-./venv/bin/python export_onnx_model.py \
+./venv/bin/python finetuning/export_onnx_model.py \
   --input_dir ./vit5-vietnews-summary/best \
   --output_dir ./vit5-vietnews-summary/best-onnx
 ```
 
-Trong app:
+## Ghi chú môi trường
 
-1. Chọn `Backend = ONNX Runtime`.
-2. Chọn `Model dir = ./vit5-vietnews-summary/best-onnx`.
-3. Bấm `Load model`.
+Nhánh fine-tuning dùng dependencies trong `requirements.txt`.
 
-Nếu máy không có GPU provider cho ONNX, app tự fallback sang `CPUExecutionProvider`.
+Nhánh LSTM trong `build_pytorch` cần thêm các gói notebook/app như:
 
-## 6) Lỗi thường gặp
+```bash
+./venv/bin/pip install datasets underthesea rouge-score scikit-learn seaborn pandas matplotlib
+```
 
-- `Model dir không được rỗng / không tìm thấy model dir`: kiểm tra đúng đường dẫn thư mục model.
-- `Bạn cần load model trước`: phải load model trước khi bấm tóm tắt.
-- `max_source_length / max_new_tokens / num_beams phải > 0`: nhập số nguyên dương.
-- Lỗi thiếu ONNX runtime: cài lại `optimum-onnx[onnxruntime]` như hướng dẫn ở trên.
-
-## 7) Chạy theo notebook
-
-Mở `summary_finetuning.ipynb` và chạy tuần tự từ trên xuống nếu muốn kiểm soát từng bước.
+Notebook `summary_training.ipynb` cũng có cell tự cài/cập nhật các gói cần thiết.

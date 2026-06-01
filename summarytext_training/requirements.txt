@@ -1,0 +1,10 @@
+# Minimal Python dependencies for build_pytorch
+torch
+datasets
+underthesea
+numpy
+pandas
+matplotlib
+seaborn
+scikit-learn
+rouge-score
